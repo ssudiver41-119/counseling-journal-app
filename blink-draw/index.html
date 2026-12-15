@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>눈깜빡임 그림판</title>
+<style>
+  :root { --bg:#111; --fg:#fff; --acc:#ffd400; --ok:#3ddc84; --panel:#1d1d1f; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif; }
+  header { padding:10px 16px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  h1 { font-size:20px; margin:0; }
+  #instruction { flex:1; min-width:280px; font-size:28px; font-weight:700; color:var(--acc); }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:12px; padding:0 12px 16px; }
+  @media (max-width:1000px){ main{ grid-template-columns:1fr; } }
+  #stage { background:#fff; border:3px solid #444; border-radius:8px; width:100%; height:auto; display:block; }
+  .panel { background:var(--panel); border-radius:8px; padding:12px; margin-bottom:12px; }
+  .panel h2 { font-size:15px; margin:0 0 8px; color:#bbb; }
+  #menu { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  #menu button { font-size:20px; padding:14px 6px; border-radius:8px; border:3px solid #555; background:#2a2a2d; color:var(--fg); cursor:pointer; }
+  #menu button.on { background:var(--acc); color:#000; border-color:#fff; }
+  #menu button:disabled { opacity:.35; }
+  label { display:block; font-size:14px; margin:8px 0 2px; }
+  input[type=range] { width:100%; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  button.main { font-size:16px; padding:10px 12px; border-radius:6px; border:0; background:#3b82f6; color:#fff; cursor:pointer; }
+  button.alt { background:#555; }
+  video { width:100%; border-radius:6px; background:#000; transform:scaleX(-1); max-height:180px; }
+  #meter { height:16px; background:#333; border-radius:8px; position:relative; overflow:hidden; margin-top:6px; }
+  #meterFill { height:100%; width:0; background:var(--ok); }
+  #meterThr { position:absolute; top:0; bottom:0; width:3px; background:#f33; }
+  #status { font-size:13px; color:#aaa; margin-top:6px; min-height:2.6em; }
+  #switchBtn { width:100%; font-size:20px; padding:14px; }
+  small { color:#999; }
+</style>
+</head>
+<body>
+<header>
+  <h1>👁 눈깜빡임 그림판</h1>
+  <div id="instruction">시작하려면 [카메라 켜기] 또는 스페이스바</div>
+</header>
+
+<main>
+  <div>
+    <canvas id="stage" width="960" height="600" aria-label="그림 캔버스"></canvas>
+    <p><small>깜빡임 한 번(또는 스페이스바/엔터)이 "선택"입니다. 화면의 노란 띠가 지나갈 때 원하는 위치에서 깜빡이세요.</small></p>
+  </div>
+
+  <div>
+    <div class="panel">
+      <h2>다음 동작 (깜빡여서 선택)</h2>
+      <div id="menu"></div>
+    </div>
+
+    <div class="panel">
+      <h2>눈 깜빡임 감지</h2>
+      <video id="cam" playsinline muted></video>
+      <div id="meter"><div id="meterFill"></div><div id="meterThr"></div></div>
+      <div class="row" style="margin-top:8px">
+        <button class="main" id="camBtn">카메라 켜기</button>
+        <button class="main alt" id="soundBtn">소리 켬</button>
+      </div>
+      <label>감지 민감도 (빨간 선 = 기준) <input type="range" id="thr" min="20" max="90" value="50"></label>
+      <label>의도적 깜빡임 길이: <b id="holdV">300</b>ms <input type="range" id="hold" min="100" max="1000" step="50" value="300"></label>
+      <small>무의식적인 짧은 깜빡임은 무시하고, 이 시간 이상 눈을 감을 때만 선택으로 인정합니다.</small>
+      <div id="status"></div>
+    </div>
+
+    <div class="panel">
+      <h2>스캔 설정</h2>
+      <label>이동 간격: <b id="speedV">1.0</b>초 <input type="range" id="speed" min="2" max="30" value="10"></label>
+      <label><input type="checkbox" id="precise" checked> 정밀 모드 (위치를 2단계로 선택)</label>
+      <button class="main alt" id="switchBtn">보호자용 스위치 (깜빡임 대신 누르기)</button>
+    </div>
+  </div>
+</main>
+
+<script type="module">
+const W = 960, H = 600, N = 10;
+const COLORS = ['#000000','#e11d48','#2563eb','#16a34a','#f59e0b','#7c3aed','#92400e'];
+const COLOR_NAMES = ['검정','빨강','파랑','초록','주황','보라','갈색'];
+const SIZES = [3, 8, 16, 28];
+
+const $ = id => document.getElementById(id);
+const stage = $('stage'), ctx = stage.getContext('2d');
+const art = document.createElement('canvas'); art.width = W; art.height = H;
+const actx = art.getContext('2d');
+
+// ---------- 그림 상태 ----------
+let ops = [];            // {t:'line'|'dot', a, b, color, size}
+let colorIdx = 0, sizeIdx = 1;
+let last = null;         // 마지막으로 찍은 점
+let clearArmed = false;
+
+function redraw() {
+  actx.fillStyle = '#fff'; actx.fillRect(0, 0, W, H);
+  actx.lineCap = 'round'; actx.lineJoin = 'round';
+  for (const o of ops) {
+    actx.strokeStyle = actx.fillStyle = o.color; actx.lineWidth = o.size;
+    if (o.t === 'line') { actx.beginPath(); actx.moveTo(o.a.x, o.a.y); actx.lineTo(o.b.x, o.b.y); actx.stroke(); }
+    else { actx.beginPath(); actx.arc(o.b.x, o.b.y, o.size / 2 + 1, 0, 7); actx.fill(); }
+  }
+}
+
+// ---------- 스캔 상태기계 ----------
+// phase: x0 → (x1) → y0 → (y1) → menu
+let phase = 'x0', idx = 0, rng = { x: [0, W], y: [0, H] }, pt = { x: null, y: null };
+let running = false;           // 첫 선택 전에는 대기
+let menuIdx = 0;
+
+const MENU = [
+  { id: 'line',  label: '✏️ 선 긋기',   needLast: true },
+  { id: 'dot',   label: '● 점 찍기' },
+  { id: 'move',  label: '👆 선 없이 이동' },
+  { id: 'again', label: '🔄 위치 다시' },
+  { id: 'color', label: () => '🎨 색: ' + COLOR_NAMES[colorIdx] },
+  { id: 'size',  label: () => '굵기: ' + SIZES[sizeIdx] },
+  { id: 'undo',  label: '↩ 되돌리기' },
+  { id: 'save',  label: '💾 저장' },
+  { id: 'clear', label: () => clearArmed ? '⚠ 한 번 더=지움' : '🗑 모두 지우기' },
+];
+
+function menuItems() { return MENU.filter(m => !(m.needLast && !last)); }
+
+function buildMenu() {
+  const box = $('menu'); box.innerHTML = '';
+  menuItems().forEach((m, i) => {
+    const b = document.createElement('button');
+    b.textContent = typeof m.label === 'function' ? m.label() : m.label;
+    b.dataset.i = i;
+    b.disabled = phase !== 'menu';
+    if (phase === 'menu' && i === menuIdx) b.classList.add('on');
+    b.onclick = () => { if (phase === 'menu') { menuIdx = i; select(); } };
+    box.appendChild(b);
+  });
+}
+
+function setPhase(p) {
+  phase = p; idx = 0; menuIdx = 0;
+  if (p === 'x0') { rng.x = [0, W]; pt = { x: null, y: null }; }
+  if (p === 'y0') { rng.y = [0, H]; }
+  const msg = {
+    x0: '가로 위치: 원하는 곳에서 깜빡이세요',
+    x1: '가로 위치 (세밀): 깜빡이세요',
+    y0: '세로 위치: 원하는 곳에서 깜빡이세요',
+    y1: '세로 위치 (세밀): 깜빡이세요',
+    menu: '무엇을 할까요? 원하는 칸에서 깜빡이세요',
+  }[p];
+  $('instruction').textContent = msg;
+  buildMenu();
+}
+
+function cell(axis) {
+  const [a, b] = rng[axis], s = (b - a) / N;
+  return [a + idx * s, a + (idx + 1) * s];
+}
+
+function select() {
+  beep(880, .08);
+  if (!running) { running = true; setPhase('x0'); return; }
+  const precise = $('precise').checked;
+  if (phase === 'x0' || phase === 'x1') {
+    const c = cell('x');
+    if (phase === 'x0' && precise) { rng.x = c; setPhase('x1'); }
+    else { pt.x = (c[0] + c[1]) / 2; setPhase('y0'); }
+  } else if (phase === 'y0' || phase === 'y1') {
+    const c = cell('y');
+    if (phase === 'y0' && precise) { rng.y = c; setPhase('y1'); }
+    else { pt.y = (c[0] + c[1]) / 2; setPhase('menu'); }
+  } else if (phase === 'menu') {
+    runAction(menuItems()[menuIdx].id);
+  }
+}
+
+function runAction(id) {
+  if (id !== 'clear') clearArmed = false;
+  const p = { x: pt.x, y: pt.y }, color = COLORS[colorIdx], size = SIZES[sizeIdx];
+  switch (id) {
+    case 'line': ops.push({ t: 'line', a: last, b: p, color, size }); last = p; redraw(); setPhase('x0'); break;
+    case 'dot':  ops.push({ t: 'dot', b: p, color, size }); last = p; redraw(); setPhase('x0'); break;
+    case 'move': last = p; setPhase('x0'); break;
+    case 'again': setPhase('x0'); break;
+    case 'color': colorIdx = (colorIdx + 1) % COLORS.length; buildMenu(); break;
+    case 'size':  sizeIdx = (sizeIdx + 1) % SIZES.length; buildMenu(); break;
+    case 'undo':  ops.pop(); last = null; for (let i = ops.length - 1; i >= 0; i--) { last = ops[i].b; break; } redraw(); buildMenu(); break;
+    case 'save':  { const a = document.createElement('a'); a.download = '눈깜빡임그림_' + Date.now() + '.png'; a.href = art.toDataURL('image/png'); a.click(); setPhase('x0'); break; }
+    case 'clear':
+      if (!clearArmed) { clearArmed = true; buildMenu(); }
+      else { ops = []; last = null; clearArmed = false; redraw(); setPhase('x0'); }
+      break;
+  }
+}
+
+// 간격마다 한 칸씩 이동
+let lastStep = 0;
+function stepTick(now) {
+  if (running && now - lastStep >= $('speed').value * 100) {
+    lastStep = now;
+    if (phase === 'menu') {
+      menuIdx = (menuIdx + 1) % menuItems().length;
+      [...$('menu').children].forEach((b, i) => b.classList.toggle('on', i === menuIdx));
+    } else idx = (idx + 1) % N;
+  }
+}
+
+// ---------- 그리기(화면) ----------
+function render() {
+  ctx.drawImage(art, 0, 0);
+  ctx.save();
+  // 지난 점 표시
+  if (last) { ctx.strokeStyle = '#888'; ctx.lineWidth = 2; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(last.x, last.y, 12, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+  ctx.fillStyle = 'rgba(255,212,0,.45)'; ctx.strokeStyle = '#c9a400'; ctx.lineWidth = 3;
+  if (!running) {
+    ctx.fillStyle = 'rgba(0,0,0,.75)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ffd400'; ctx.font = 'bold 44px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('한 번 깜빡이면 시작합니다', W / 2, H / 2);
+  } else if (phase === 'x0' || phase === 'x1') {
+    const [a, b] = cell('x'); ctx.fillRect(a, 0, b - a, H); ctx.strokeRect(a, 0, b - a, H);
+    if (phase === 'x1') { ctx.strokeStyle = '#06f'; ctx.strokeRect(rng.x[0], 0, rng.x[1] - rng.x[0], H); }
+  } else if (phase === 'y0' || phase === 'y1') {
+    ctx.strokeStyle = '#06f'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(pt.x, 0); ctx.lineTo(pt.x, H); ctx.stroke();
+    ctx.strokeStyle = '#c9a400'; ctx.lineWidth = 3;
+    const [a, b] = cell('y'); ctx.fillRect(0, a, W, b - a); ctx.strokeRect(0, a, W, b - a);
+    if (phase === 'y1') { ctx.strokeStyle = '#06f'; ctx.strokeRect(0, rng.y[0], W, rng.y[1] - rng.y[0]); }
+  } else if (phase === 'menu') {
+    ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(pt.x - 22, pt.y); ctx.lineTo(pt.x + 22, pt.y); ctx.moveTo(pt.x, pt.y - 22); ctx.lineTo(pt.x, pt.y + 22); ctx.stroke();
+    ctx.fillStyle = COLORS[colorIdx]; ctx.beginPath(); ctx.arc(pt.x, pt.y, SIZES[sizeIdx] / 2, 0, 7); ctx.fill();
+    if (last) { ctx.strokeStyle = 'rgba(225,29,72,.5)'; ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(pt.x, pt.y); ctx.stroke(); }
+  }
+  ctx.restore();
+}
+
+// ---------- 소리 ----------
+let soundOn = true, actxAudio = null;
+function beep(freq, dur) {
+  if (!soundOn) return;
+  try {
+    actxAudio = actxAudio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actxAudio.createOscillator(), g = actxAudio.createGain();
+    o.frequency.value = freq; g.gain.value = .08; o.connect(g); g.connect(actxAudio.destination);
+    o.start(); o.stop(actxAudio.currentTime + dur);
+  } catch (e) {}
+}
+$('soundBtn').onclick = () => { soundOn = !soundOn; $('soundBtn').textContent = soundOn ? '소리 켬' : '소리 끔'; };
+
+// ---------- 스위치(보호자용/키보드) ----------
+$('switchBtn').onclick = select;
+addEventListener('keydown', e => { if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'INPUT') { e.preventDefault(); select(); } });
+
+// ---------- 눈 깜빡임 감지 (MediaPipe Face Landmarker, 브라우저 안에서만 처리) ----------
+const VISION = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+let landmarker = null, camOn = false, closedSince = null, fired = false, lastVideoTime = -1;
+const video = $('cam');
+
+$('hold').oninput = e => $('holdV').textContent = e.target.value;
+$('speed').oninput = e => $('speedV').textContent = (e.target.value / 10).toFixed(1);
+$('thr').oninput = () => $('meterThr').style.left = $('thr').value + '%';
+$('meterThr').style.left = $('thr').value + '%';
+
+$('camBtn').onclick = async () => {
+  if (camOn) return;
+  $('status').textContent = '카메라와 인식 모델을 불러오는 중… (처음엔 잠시 걸립니다)';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' } });
+    video.srcObject = stream; await video.play();
+    const { FaceLandmarker, FilesetResolver } = await import(VISION + '/vision_bundle.mjs');
+    const fileset = await FilesetResolver.forVisionTasks(VISION + '/wasm');
+    landmarker = await FaceLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: MODEL }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true,
+    });
+    camOn = true; $('camBtn').textContent = '카메라 작동 중';
+    $('status').textContent = '얼굴이 화면에 보이게 해 주세요. 눈을 감으면 막대가 차오릅니다.';
+  } catch (err) {
+    $('status').textContent = '카메라/모델을 쓸 수 없습니다: ' + err.message + ' — 인터넷 연결과 카메라 권한을 확인하세요. 그동안 스페이스바로 사용할 수 있습니다.';
+  }
+};
+
+function detectBlink(now) {
+  if (!camOn || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  const res = landmarker.detectForVideo(video, now);
+  const bs = res.faceBlendshapes && res.faceBlendshapes[0];
+  if (!bs) { $('meterFill').style.width = '0'; closedSince = null; return; }
+  const get = n => bs.categories.find(c => c.categoryName === n).score;
+  const score = (get('eyeBlinkLeft') + get('eyeBlinkRight')) / 2;
+  $('meterFill').style.width = (score * 100) + '%';
+  const thr = $('thr').value / 100, hold = +$('hold').value;
+  if (score >= thr) {
+    if (closedSince === null) closedSince = now;
+    if (!fired && now - closedSince >= hold) { fired = true; select(); $('meterFill').style.background = '#ffd400'; }
+  } else {
+    closedSince = null; fired = false; $('meterFill').style.background = '';
+  }
+}
+
+// ---------- 메인 루프 ----------
+function loop(now) { detectBlink(now); stepTick(now); render(); requestAnimationFrame(loop); }
+redraw(); buildMenu(); requestAnimationFrame(loop);
+window.__blinkDraw = { select, get state() { return { phase, running, ops: ops.length, pt, idx, menuIdx }; } };
+</script>
+</body>
+</html>
