@@ -55,13 +55,15 @@
     <div class="panel">
       <h2>눈 깜빡임 감지</h2>
       <video id="cam" playsinline muted></video>
+      <div id="blinkInfo" style="font-size:18px;font-weight:700;margin-top:6px">카메라 꺼짐</div>
       <div id="meter"><div id="meterFill"></div><div id="meterThr"></div></div>
       <div class="row" style="margin-top:8px">
         <button class="main" id="camBtn">카메라 켜기</button>
         <button class="main alt" id="soundBtn">소리 켬</button>
+        <button class="main" id="calBtn" style="background:#16a34a">자동 맞춤(5초)</button>
       </div>
       <label>감지 민감도 (빨간 선 = 기준) <input type="range" id="thr" min="20" max="90" value="50"></label>
-      <label>의도적 깜빡임 길이: <b id="holdV">300</b>ms <input type="range" id="hold" min="100" max="1000" step="50" value="300"></label>
+      <label>의도적 깜빡임 길이: <b id="holdV">150</b>ms <input type="range" id="hold" min="0" max="1000" step="50" value="150"></label>
       <small>무의식적인 짧은 깜빡임은 무시하고, 이 시간 이상 눈을 감을 때만 선택으로 인정합니다.</small>
       <div id="status"></div>
     </div>
@@ -251,7 +253,7 @@ addEventListener('keydown', e => { if ((e.code === 'Space' || e.code === 'Enter'
 // ---------- 눈 깜빡임 감지 (MediaPipe Face Landmarker, 브라우저 안에서만 처리) ----------
 const VISION = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
-let landmarker = null, camOn = false, closedSince = null, fired = false, lastVideoTime = -1;
+let curScore = 0, landmarker = null, camOn = false, closedSince = null, fired = false, lastVideoTime = -1;
 const video = $('cam');
 
 $('hold').oninput = e => $('holdV').textContent = e.target.value;
@@ -277,16 +279,33 @@ $('camBtn').onclick = async () => {
   }
 };
 
+$('calBtn').onclick = async () => {
+  if (!camOn) { $('status').textContent = '먼저 [카메라 켜기]를 눌러 주세요.'; return; }
+  const sample = async (sec, msg) => { $('status').textContent = msg; const v = []; const t0 = performance.now();
+    while (performance.now() - t0 < sec * 1000) { v.push(curScore); await new Promise(r => setTimeout(r, 50)); } return v; };
+  const open = await sample(2, '① 눈을 편하게 뜨고 계세요 (2초)');
+  beep(660, .25);
+  const closed = (await sample(2.5, '② 지금 눈을 꾹 감으세요 (2초)')).sort((a, b) => a - b);
+  const avg = a => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+  const o = avg(open), c = avg(closed.slice(Math.floor(closed.length / 2)));
+  if (c - o < 0.15) { $('status').textContent = `눈 감김이 잘 읽히지 않습니다(뜸 ${Math.round(o*100)} / 감음 ${Math.round(c*100)}). 얼굴을 더 밝고 정면에 두고 다시 해 보세요.`; return; }
+  const thr = Math.round((o + (c - o) * 0.5) * 100);
+  $('thr').value = Math.min(90, Math.max(20, thr)); $('thr').dispatchEvent(new Event('input'));
+  $('status').textContent = `맞춤 완료: 기준 ${$('thr').value} (뜸 ${Math.round(o*100)}, 감음 ${Math.round(c*100)}). 이제 눈을 ${$('hold').value}ms 이상 감으면 선택됩니다.`;
+};
+
 function detectBlink(now) {
   if (!camOn || video.currentTime === lastVideoTime) return;
   lastVideoTime = video.currentTime;
   const res = landmarker.detectForVideo(video, now);
   const bs = res.faceBlendshapes && res.faceBlendshapes[0];
-  if (!bs) { $('meterFill').style.width = '0'; closedSince = null; return; }
+  if (!bs) { $('meterFill').style.width = '0'; closedSince = null; curScore = 0; $('blinkInfo').textContent = '얼굴이 안 보입니다'; return; }
   const get = n => bs.categories.find(c => c.categoryName === n).score;
   const score = (get('eyeBlinkLeft') + get('eyeBlinkRight')) / 2;
+  curScore = score;
   $('meterFill').style.width = (score * 100) + '%';
   const thr = $('thr').value / 100, hold = +$('hold').value;
+  $('blinkInfo').textContent = (score >= thr ? '👁 감김 ' : '👀 뜸 ') + Math.round(score * 100) + ' / 기준 ' + Math.round(thr * 100);
   if (score >= thr) {
     if (closedSince === null) closedSince = now;
     if (!fired && now - closedSince >= hold) { fired = true; select(); $('meterFill').style.background = '#ffd400'; }
