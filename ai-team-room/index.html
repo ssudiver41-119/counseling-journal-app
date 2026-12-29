@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>강의 준비 단톡방</title>
+<style>
+:root{
+  color-scheme:light;
+  --room:#dfe7e2; --paper:#fff; --ink:#1d2622; --soft:#57645d; --line:#c9d4cd; --mine:#f6dc72;
+  --act:#1f5c46; --warn:#9a3b1d; --warnbg:#fdeee7;
+  --claude:#b4532f; --chatgpt:#2b6b8f; --gemini:#5b4bb0; --pickle:#4f7a1f;
+  font:16px/1.65 Pretendard,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--room);color:var(--ink);height:100dvh;display:flex;flex-direction:column;word-break:keep-all;overflow-wrap:anywhere}
+button,input,textarea,select{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:8px;background:var(--paper);cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--act)}
+button.main{background:var(--act);border-color:var(--act);color:#fff;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #2f8f6d;outline-offset:2px}
+input,textarea,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff}
+textarea{resize:vertical;line-height:1.6}
+[hidden]{display:none!important}
+
+header{background:var(--paper);border-bottom:1px solid var(--line);padding:10px 20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header h1{font-size:18px;margin:0 auto 0 0}
+header select{width:auto;max-width:260px;min-height:44px}
+.stages{background:var(--paper);border-bottom:1px solid var(--line);display:flex;gap:8px;padding:8px 20px;align-items:center;flex-wrap:wrap}
+.stages .tabs{display:flex;gap:4px;margin-right:auto;flex-wrap:wrap}
+.stages .tabs button{border-color:transparent;padding:0 12px}
+.stages .tabs button[aria-current]{background:#e7f0eb;font-weight:700}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.views{display:none}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#chat,#doc{min-height:0;display:flex;flex-direction:column}
+#log{flex:1;overflow:auto;padding:20px}
+#doc{background:var(--paper);border-left:1px solid var(--line)}
+.dochead{display:flex;gap:8px;align-items:center;padding:12px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.dochead h2{font-size:17px;margin:0 auto 0 0}
+#docbody{flex:1;overflow:auto;padding:20px 24px 48px}
+#docedit{flex:1;border:0;border-radius:0;padding:20px 24px;resize:none}
+
+.msg{display:flex;gap:10px;margin:0 0 18px;max-width:760px}
+.msg.user{justify-content:flex-end;margin-left:auto}
+.face{flex:none;width:40px;height:40px;border-radius:14px;color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700;background:var(--c)}
+.who{font-size:14px;color:var(--soft);margin-bottom:4px}
+.who b{color:var(--ink)}
+.body{min-width:0;max-width:100%}
+.bubble{background:var(--paper);border-radius:4px 14px 14px 14px;padding:10px 14px}
+.user .bubble{background:var(--mine);border-radius:14px 4px 14px 14px;white-space:pre-wrap}
+.long .bubble{max-height:300px;overflow:hidden;-webkit-mask:linear-gradient(#000 75%,transparent);mask:linear-gradient(#000 75%,transparent)}
+.more{border:0;background:none;padding:0 4px;min-height:36px;text-decoration:underline;text-underline-offset:3px}
+.src{font-size:14px;margin-top:6px}
+.src summary{cursor:pointer}
+.task{border:2px solid var(--c)}
+.task textarea{margin:8px 0}
+.task .acts{margin-top:8px}
+.bad{background:var(--warnbg);color:var(--warn);padding:8px 12px;border-radius:8px;margin:0 0 8px}
+.empty{max-width:520px;margin:6vh auto;text-align:center}
+.empty h2{font-size:22px;margin:0 0 8px}
+.wait{color:var(--soft)}
+
+form.say{background:var(--paper);border-top:1px solid var(--line);padding:12px 20px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+form.say textarea{flex:1 1 240px;width:auto;min-height:48px;max-height:180px}
+form.say select{width:auto;min-height:48px}
+.hint{flex-basis:100%;font-size:14px;color:var(--soft);margin:0}
+
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md h2{font-size:20px}.md h3{font-size:18px}.md h4,.md h5{font-size:16px}
+.md h2,.md h3,.md h4,.md h5{margin:1.3em 0 .4em;line-height:1.4}
+.md p,.md ul,.md ol,.md blockquote{margin:.55em 0}
+.md ul,.md ol{padding-left:1.4em}.md li.nested{margin-left:1.2em}
+.md blockquote{background:#eef3f0;padding:10px 14px;margin-inline:0;border-radius:6px}
+.md .table{overflow-x:auto;margin:.8em 0}
+.md table{border-collapse:collapse;min-width:100%;font-size:15px}
+.md th,.md td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top;min-width:72px}
+.md th{background:#eef3f0}
+.md pre{white-space:pre-wrap;background:#eef3f0;padding:10px;border-radius:6px}
+.md hr{border:0;border-top:1px solid var(--line)}
+a{color:#17603f}
+
+dialog{border:0;border-radius:14px;padding:24px;width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 24px);color:var(--ink)}
+dialog::backdrop{background:rgba(20,35,28,.5)}
+dialog h2{margin:0 0 4px;font-size:20px}
+dialog label{display:block;margin-top:12px;font-weight:600}
+dialog label input:not([type=checkbox]),dialog label textarea,dialog label select{margin-top:4px;font-weight:400}
+dialog .two{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+dialog .check{display:flex;gap:8px;align-items:center;font-weight:400}
+dialog .check input{width:20px;height:20px;flex:none}
+dialog .acts{margin-top:20px;justify-content:flex-end}
+.person{display:grid;grid-template-columns:90px 170px 1fr;gap:8px;align-items:center;margin-top:10px}
+#toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:8px;max-width:90vw}
+
+@media(max-width:860px){
+  header,.stages,form.say{padding-inline:12px}
+  header h1{display:none}
+  header select{flex:1 1 100%;max-width:none}
+  header button{flex:1;padding:0 8px}
+  form.say textarea{flex-basis:120px}
+  form.say select{max-width:118px;padding-inline:8px}
+  .stages .tabs{flex-wrap:nowrap;overflow-x:auto;margin:0;width:100%}
+  .views{display:flex;gap:8px;padding:8px 12px;background:var(--paper);border-bottom:1px solid var(--line)}
+  .views button{flex:1}.views button[aria-pressed=true]{background:#e7f0eb;font-weight:700}
+  main{grid-template-columns:minmax(0,1fr)}
+  body[data-view=chat] #doc,body[data-view=doc] #chat{display:none}
+  #doc{border-left:0}#log{padding:14px 12px}
+  .dochead,#docbody,#docedit{padding-inline:14px}
+  dialog .two,.person{grid-template-columns:1fr}
+}
+@media print{
+  body{display:block;height:auto;background:#fff}
+  header,.stages,.views,#chat,.dochead,#toast{display:none!important}
+  main{display:block}#doc,#docbody{display:block!important;overflow:visible;border:0;padding:0}
+}
+</style>
+</head>
+<body data-view="chat">
+<header>
+  <h1>강의 준비 단톡방</h1>
+  <select id="rooms" aria-label="강의 고르기"></select>
+  <button id="new">새 강의</button>
+  <button id="edit">강의 정보</button>
+  <button id="config">참여자·설정</button>
+</header>
+<nav class="stages" aria-label="강의 준비 단계"><div class="tabs" id="tabs"></div><div class="acts" id="acts"></div></nav>
+<div class="views"><button data-view="chat">대화</button><button data-view="doc">결과물</button></div>
+<main>
+  <section id="chat" aria-label="대화">
+    <div id="log"></div>
+    <form class="say" id="say">
+      <select id="to" aria-label="받는 사람"></select>
+      <textarea id="text" rows="1" aria-label="메시지" placeholder="질문이나 고칠 점"></textarea>
+      <button class="main">보내기</button>
+      <p class="hint">외부 AI로 전송됩니다. 개인정보는 적지 마세요.</p>
+    </form>
+  </section>
+  <section id="doc" aria-label="결과물">
+    <div class="dochead"><h2 id="doctitle"></h2><button id="docmode">직접 고치기</button><button id="copy">복사</button><button id="save">전체 저장</button><button id="print">인쇄</button></div>
+    <div id="docbody" class="md"></div>
+    <textarea id="docedit" aria-label="결과물 고치기" hidden></textarea>
+  </section>
+</main>
+
+<dialog id="infobox"><form method="dialog" id="infoform">
+  <h2>어떤 강의를 준비하세요?</h2>
+  <label>강의 주제<input name="topic" required placeholder="예: 돌봄 현장의 AI 활용과 인권"></label>
+  <div class="two">
+    <label>대상<input name="audience" required placeholder="예: 요양보호사 30명"></label>
+    <label>강의 시간<input name="time" required placeholder="예: 2시간(쉬는 시간 포함)"></label>
+    <label>기관<input name="org" placeholder="선택"></label>
+    <label>목적<input name="goal" placeholder="예: 법정의무교육"></label>
+  </div>
+  <label>참고할 내용·요청<textarea name="notes" rows="4" placeholder="선택. 기존 강의안이나 꼭 넣을 내용을 붙여넣으세요"></textarea></label>
+  <div class="acts"><button type="button" id="remove">이 강의 삭제</button><button type="button" data-close>취소</button><button class="main">저장</button></div>
+</form></dialog>
+
+<dialog id="configbox"><form method="dialog" id="configform">
+  <h2>참여자·설정</h2>
+  <p id="connection" class="wait"></p>
+  <div id="people"></div>
+  <label class="check"><input type="checkbox" name="review"> 서로의 의견을 한 번 더 검토하기 (꼼꼼하지만 호출이 늘어납니다)</label>
+  <label>접근 코드<input name="code" type="password" autocomplete="off" placeholder="인터넷에 배포한 경우 입력"></label>
+  <div class="acts"><button type="button" data-close>취소</button><button class="main">저장</button></div>
+</form></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
